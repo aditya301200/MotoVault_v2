@@ -110,10 +110,14 @@ typecheck:
         Set-Content -Path $gradlePath -Value $updated -NoNewline
       }
 
-      # 4. Build Release APK
+      # 4. Clean stale .cxx directories to avoid Windows MAX_PATH errors in Ninja
+      Get-ChildItem -Path "node_modules" -Filter ".cxx" -Directory -Recurse -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+      # 5. Build Release APK (arm64-v8a only, no daemon so failures exit cleanly)
       Push-Location android
       try {
-        .\gradlew.bat assembleRelease --max-workers=2 --no-daemon
+        .\gradlew.bat assembleRelease --max-workers=2 --no-daemon -PreactNativeArchitectures=arm64-v8a
         Assert-ExitCode "gradlew assembleRelease"
       } finally {
         Pop-Location
