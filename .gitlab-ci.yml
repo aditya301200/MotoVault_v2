@@ -16,9 +16,7 @@ variables:
 
 workflow:
   rules:
-    # Auto-run on pushes to main or test
     - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "test")'
-    # Allow manual runs from GitLab UI
     - if: '$CI_PIPELINE_SOURCE == "web"'
 
 typecheck:
@@ -50,13 +48,14 @@ typecheck:
       }
 
       $env:EXPO_PUBLIC_APP_ENV = $env:APP_ENV_FOR_BUILD
-      @"
-      EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD
-      EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL
-      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$env:EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
-      EXPO_PUBLIC_UPDATE_MANIFEST_URL=$env:EXPO_PUBLIC_UPDATE_MANIFEST_URL
-      "@ | Set-Content -Path .env -NoNewline
+      $envLines = @(
+        "EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD"
+        "EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL"
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$env:EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY"
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID"
+        "EXPO_PUBLIC_UPDATE_MANIFEST_URL=$env:EXPO_PUBLIC_UPDATE_MANIFEST_URL"
+      )
+      Set-Content -Path ".env" -Value ($envLines -join "`r`n") -NoNewline
 
       npm ci
       Assert-ExitCode "npm ci"
@@ -76,7 +75,6 @@ typecheck:
       npx expo prebuild --platform android --clean
       Assert-ExitCode "expo prebuild"
 
-      # 1. Patch gradle.properties
       $propsPath = "android\gradle.properties"
       $desiredJvmArgs = "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m"
       if (Test-Path $propsPath) {
@@ -89,25 +87,23 @@ typecheck:
         Set-Content -Path $propsPath -Value $content -NoNewline
       }
 
-      # 2. Ensure Android SDK path is explicit for the Windows service runner
       if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) {
         $sdkEscaped = $env:ANDROID_HOME -replace "\\", "\\"
-        "sdk.dir=$sdkEscaped" | Set-Content -Path "android\local.properties" -NoNewline
+        Set-Content -Path "android\local.properties" -Value "sdk.dir=$sdkEscaped" -NoNewline
       }
 
-      # 3. Patch android\app\build.gradle with CMake 3.31.6 + short externalNativeBuild staging dir
       $gradlePath = "android\app\build.gradle"
       if (Test-Path $gradlePath) {
         $gradle = Get-Content $gradlePath -Raw
         if ($gradle -notmatch "buildStagingDirectory") {
-          $cmakeBlock = @"
-          externalNativeBuild {
-              cmake {
-                  version "3.31.6"
-                  buildStagingDirectory "C:/cxx"
-              }
-          }
-"@
+          $cmakeBlock = (@(
+            "    externalNativeBuild {"
+            "        cmake {"
+            '            version "3.31.6"'
+            '            buildStagingDirectory "C:/cxx"'
+            "        }"
+            "    }"
+          ) -join "`r`n")
           $updated = [regex]::Replace($gradle, "(?m)^(\s*)android\s*\{", "`$1android {`r`n$cmakeBlock", 1)
           if ($updated -eq $gradle) {
             throw "Failed to patch android\app\build.gradle with externalNativeBuild"
@@ -116,7 +112,6 @@ typecheck:
         }
       }
 
-      # 4. Clean stale .cxx and C:/cxx before building
       Get-ChildItem -Path "node_modules" -Filter ".cxx" -Directory -Recurse -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
       if (Test-Path "C:\cxx") {
@@ -124,7 +119,6 @@ typecheck:
       }
       New-Item -ItemType Directory -Path "C:\cxx" -Force | Out-Null
 
-      # 5. Build Release APK (arm64-v8a only, no daemon so failures exit cleanly)
       Push-Location android
       try {
         .\gradlew.bat assembleRelease --max-workers=2 --no-daemon -PreactNativeArchitectures=arm64-v8a
