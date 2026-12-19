@@ -10,6 +10,7 @@ variables:
       - "test"
       - "production"
     description: "Used only for manual Run pipeline triggers"
+  GIT_CLONE_PATH: "$CI_BUILDS_DIR/mv"
   GRADLE_USER_HOME: "C:\\gr\\gradle-home"
   ANDROID_HOME: "C:\\Users\\adity\\AppData\\Local\\Android\\Sdk"
   ANDROID_SDK_ROOT: "C:\\Users\\adity\\AppData\\Local\\Android\\Sdk"
@@ -92,32 +93,8 @@ typecheck:
         Set-Content -Path "android\local.properties" -Value "sdk.dir=$sdkEscaped" -NoNewline
       }
 
-      $gradlePath = "android\app\build.gradle"
-      if (Test-Path $gradlePath) {
-        $gradle = Get-Content $gradlePath -Raw
-        if ($gradle -notmatch "buildStagingDirectory") {
-          $cmakeBlock = (@(
-            "    externalNativeBuild {"
-            "        cmake {"
-            '            version "3.31.6"'
-            '            buildStagingDirectory "C:/cxx"'
-            "        }"
-            "    }"
-          ) -join "`r`n")
-          $updated = [regex]::Replace($gradle, "(?m)^(\s*)android\s*\{", "`$1android {`r`n$cmakeBlock", 1)
-          if ($updated -eq $gradle) {
-            throw "Failed to patch android\app\build.gradle with externalNativeBuild"
-          }
-          Set-Content -Path $gradlePath -Value $updated -NoNewline
-        }
-      }
-
       Get-ChildItem -Path "node_modules" -Filter ".cxx" -Directory -Recurse -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-      if (Test-Path "C:\cxx") {
-        Remove-Item "C:\cxx" -Recurse -Force -ErrorAction SilentlyContinue
-      }
-      New-Item -ItemType Directory -Path "C:\cxx" -Force | Out-Null
 
       Push-Location android
       try {
