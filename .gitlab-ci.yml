@@ -10,6 +10,9 @@ variables:
       - "test"
       - "production"
     description: "Used only for manual Run pipeline triggers"
+  GRADLE_USER_HOME: "C:\\gr\\gradle-home"
+  ANDROID_HOME: "C:\\Users\\adity\\AppData\\Local\\Android\\Sdk"
+  ANDROID_SDK_ROOT: "C:\\Users\\adity\\AppData\\Local\\Android\\Sdk"
 
 workflow:
   rules:
@@ -23,8 +26,16 @@ typecheck:
   tags:
     - windows-android
   script:
-    - npm ci
-    - npx tsc --noEmit
+    - |
+      $ErrorActionPreference = "Stop"
+      function Assert-ExitCode([string]$Name) {
+        if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE" }
+      }
+
+      npm ci
+      Assert-ExitCode "npm ci"
+      npx tsc --noEmit
+      Assert-ExitCode "tsc --noEmit"
 
 .build_template: &build_template
   stage: build
@@ -33,6 +44,11 @@ typecheck:
   needs: ["typecheck"]
   script:
     - |
+      $ErrorActionPreference = "Stop"
+      function Assert-ExitCode([string]$Name) {
+        if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE" }
+      }
+
       $env:EXPO_PUBLIC_APP_ENV = $env:APP_ENV_FOR_BUILD
       @"
       EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD
@@ -43,7 +59,22 @@ typecheck:
       "@ | Set-Content -Path .env -NoNewline
 
       npm ci
+      Assert-ExitCode "npm ci"
+
+      foreach ($asset in @(
+        "assets\icon.png",
+        "assets\icon-test.png",
+        "assets\adaptive-icon.png",
+        "assets\adaptive-icon-test.png",
+        "assets\splash-icon.png"
+      )) {
+        if (-not (Test-Path $asset)) {
+          throw "Missing $asset; run scripts/generate-icons.py and commit assets/"
+        }
+      }
+
       npx expo prebuild --platform android --clean
+      Assert-ExitCode "expo prebuild"
 
       # 1. Patch gradle.properties
       $propsPath = "android\gradle.properties"
@@ -58,7 +89,13 @@ typecheck:
         Set-Content -Path $propsPath -Value $content -NoNewline
       }
 
-      # 2. Patch android\app\build.gradle with CMake 3.31.6
+      # 2. Ensure Android SDK path is explicit for the Windows service runner
+      if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) {
+        $sdkEscaped = $env:ANDROID_HOME -replace "\\", "\\"
+        "sdk.dir=$sdkEscaped" | Set-Content -Path "android\local.properties" -NoNewline
+      }
+
+      # 3. Patch android\app\build.gradle with CMake 3.31.6
       $gradlePath = "android\app\build.gradle"
       if ((Test-Path $gradlePath) -and -not (Select-String -Path $gradlePath -Pattern "externalNativeBuild" -Quiet)) {
         $gradle = Get-Content $gradlePath -Raw
@@ -73,10 +110,11 @@ typecheck:
         Set-Content -Path $gradlePath -Value $updated -NoNewline
       }
 
-      # 3. Build Release APK
+      # 4. Build Release APK
       Push-Location android
       try {
-        .\gradlew.bat assembleRelease --max-workers=2
+        .\gradlew.bat assembleRelease --max-workers=2 --no-daemon
+        Assert-ExitCode "gradlew assembleRelease"
       } finally {
         Pop-Location
       }
@@ -105,13 +143,19 @@ publish_prod_ota:
   stage: publish
   tags:
     - windows-android
-  needs: ["build_prod_apk"]
+  needs:
+    - job: build_prod_apk
+      artifacts: true
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "production"'
   script:
     - |
+      $ErrorActionPreference = "Stop"
       if (-not $env:GITHUB_TOKEN) {
         throw "GITHUB_TOKEN CI/CD variable is missing."
       }
       powershell -ExecutionPolicy Bypass -File .\scripts\publish-ota.ps1 -Channel "prod"
+      if ($LASTEXITCODE -ne 0) {
+        throw "publish-ota.ps1 failed with exit code $LASTEXITCODE"
+      }
