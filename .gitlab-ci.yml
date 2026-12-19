@@ -49,6 +49,10 @@ typecheck:
       }
 
       $env:EXPO_PUBLIC_APP_ENV = $env:APP_ENV_FOR_BUILD
+      $visibleKeys = (Get-ChildItem Env:EXPO_PUBLIC_* -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", "
+      Write-Host "Branch: $env:CI_COMMIT_BRANCH | Protected: $env:CI_COMMIT_REF_PROTECTED | Environment: $env:CI_ENVIRONMENT_NAME"
+      Write-Host "Visible EXPO_PUBLIC_* keys: $visibleKeys"
+
       foreach ($reqVar in @(
         "EXPO_PUBLIC_SUPABASE_URL",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
@@ -56,9 +60,10 @@ typecheck:
       )) {
         $val = [Environment]::GetEnvironmentVariable($reqVar)
         if ([string]::IsNullOrWhiteSpace($val)) {
-          throw "Missing required CI/CD variable: $reqVar"
+          throw "Missing required CI/CD variable: $reqVar (check GitLab Settings -> CI/CD -> Variables for Protected flag or Environment scope)"
         }
       }
+
       $envLines = @(
         "EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD"
         "EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL"
@@ -120,6 +125,8 @@ typecheck:
 
 build_test_apk:
   <<: *build_template
+  environment:
+    name: test
   rules:
     - if: '$CI_COMMIT_BRANCH == "test"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "test"'
@@ -128,6 +135,8 @@ build_test_apk:
 
 build_prod_apk:
   <<: *build_template
+  environment:
+    name: production
   rules:
     - if: '$CI_COMMIT_BRANCH == "main"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "production"'
@@ -138,6 +147,8 @@ publish_prod_ota:
   stage: publish
   tags:
     - windows-android
+  environment:
+    name: production
   needs:
     - job: build_prod_apk
       artifacts: true
