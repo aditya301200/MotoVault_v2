@@ -49,6 +49,16 @@ typecheck:
       }
 
       $env:EXPO_PUBLIC_APP_ENV = $env:APP_ENV_FOR_BUILD
+      foreach ($reqVar in @(
+        "EXPO_PUBLIC_SUPABASE_URL",
+        "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID"
+      )) {
+        $val = [Environment]::GetEnvironmentVariable($reqVar)
+        if ([string]::IsNullOrWhiteSpace($val)) {
+          throw "Missing required CI/CD variable: $reqVar"
+        }
+      }
       $envLines = @(
         "EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD"
         "EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL"
