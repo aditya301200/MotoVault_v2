@@ -95,24 +95,34 @@ typecheck:
         "sdk.dir=$sdkEscaped" | Set-Content -Path "android\local.properties" -NoNewline
       }
 
-      # 3. Patch android\app\build.gradle with CMake 3.31.6
+      # 3. Patch android\app\build.gradle with CMake 3.31.6 + short externalNativeBuild staging dir
       $gradlePath = "android\app\build.gradle"
-      if ((Test-Path $gradlePath) -and -not (Select-String -Path $gradlePath -Pattern "externalNativeBuild" -Quiet)) {
+      if (Test-Path $gradlePath) {
         $gradle = Get-Content $gradlePath -Raw
-        $cmakeBlock = @"
+        if ($gradle -notmatch "buildStagingDirectory") {
+          $cmakeBlock = @"
           externalNativeBuild {
               cmake {
                   version "3.31.6"
+                  buildStagingDirectory "C:/cxx"
               }
           }
-      "@
-        $updated = [regex]::Replace($gradle, "(\bandroid\s*\{)", "`$1`r`n$cmakeBlock", 1)
-        Set-Content -Path $gradlePath -Value $updated -NoNewline
+"@
+          $updated = [regex]::Replace($gradle, "(?m)^(\s*)android\s*\{", "`$1android {`r`n$cmakeBlock", 1)
+          if ($updated -eq $gradle) {
+            throw "Failed to patch android\app\build.gradle with externalNativeBuild"
+          }
+          Set-Content -Path $gradlePath -Value $updated -NoNewline
+        }
       }
 
-      # 4. Clean stale .cxx directories to avoid Windows MAX_PATH errors in Ninja
+      # 4. Clean stale .cxx and C:/cxx before building
       Get-ChildItem -Path "node_modules" -Filter ".cxx" -Directory -Recurse -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+      if (Test-Path "C:\cxx") {
+        Remove-Item "C:\cxx" -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      New-Item -ItemType Directory -Path "C:\cxx" -Force | Out-Null
 
       # 5. Build Release APK (arm64-v8a only, no daemon so failures exit cleanly)
       Push-Location android
