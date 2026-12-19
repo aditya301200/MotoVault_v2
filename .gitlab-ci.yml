@@ -1,6 +1,7 @@
 stages:
   - verify
   - build
+  - publish
 
 variables:
   TARGET_ENV:
@@ -8,7 +9,14 @@ variables:
     options:
       - "test"
       - "production"
-    description: "Choose test or production APK build"
+    description: "Used only for manual Run pipeline triggers"
+
+workflow:
+  rules:
+    # Auto-run on pushes to main or test
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "test")'
+    # Allow manual runs from GitLab UI
+    - if: '$CI_PIPELINE_SOURCE == "web"'
 
 typecheck:
   stage: verify
@@ -18,16 +26,16 @@ typecheck:
     - npm ci
     - npx tsc --noEmit
 
-build_apk:
+.build_template: &build_template
   stage: build
   tags:
     - windows-android
   needs: ["typecheck"]
   script:
     - |
-      $env:EXPO_PUBLIC_APP_ENV = $env:TARGET_ENV
+      $env:EXPO_PUBLIC_APP_ENV = $env:APP_ENV_FOR_BUILD
       @"
-      EXPO_PUBLIC_APP_ENV=$env:TARGET_ENV
+      EXPO_PUBLIC_APP_ENV=$env:APP_ENV_FOR_BUILD
       EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL
       EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$env:EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
@@ -37,6 +45,7 @@ build_apk:
       npm ci
       npx expo prebuild --platform android --clean
 
+      # 1. Patch gradle.properties
       $propsPath = "android\gradle.properties"
       $desiredJvmArgs = "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m"
       if (Test-Path $propsPath) {
@@ -49,6 +58,7 @@ build_apk:
         Set-Content -Path $propsPath -Value $content -NoNewline
       }
 
+      # 2. Patch android\app\build.gradle with CMake 3.31.6
       $gradlePath = "android\app\build.gradle"
       if ((Test-Path $gradlePath) -and -not (Select-String -Path $gradlePath -Pattern "externalNativeBuild" -Quiet)) {
         $gradle = Get-Content $gradlePath -Raw
@@ -63,6 +73,7 @@ build_apk:
         Set-Content -Path $gradlePath -Value $updated -NoNewline
       }
 
+      # 3. Build Release APK
       Push-Location android
       try {
         .\gradlew.bat assembleRelease --max-workers=2
@@ -71,5 +82,36 @@ build_apk:
       }
   artifacts:
     paths:
-      - android/app/build/outputs/apk/release/*.apk
+      - android/app/build/outputs/apk/release/app-release.apk
     expire_in: 14 days
+
+build_test_apk:
+  <<: *build_template
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "test"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "test"'
+  variables:
+    APP_ENV_FOR_BUILD: "test"
+
+build_prod_apk:
+  <<: *build_template
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "production"'
+  variables:
+    APP_ENV_FOR_BUILD: "production"
+
+publish_prod_ota:
+  stage: publish
+  tags:
+    - windows-android
+  needs: ["build_prod_apk"]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $TARGET_ENV == "production"'
+  script:
+    - |
+      if (-not $env:GITHUB_TOKEN) {
+        throw "GITHUB_TOKEN CI/CD variable is missing."
+      }
+      powershell -ExecutionPolicy Bypass -File .\scripts\publish-ota.ps1 -Channel "prod"
