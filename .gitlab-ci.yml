@@ -1,0 +1,75 @@
+stages:
+  - verify
+  - build
+
+variables:
+  TARGET_ENV:
+    value: "test"
+    options:
+      - "test"
+      - "production"
+    description: "Choose test or production APK build"
+
+typecheck:
+  stage: verify
+  tags:
+    - windows-android
+  script:
+    - npm ci
+    - npx tsc --noEmit
+
+build_apk:
+  stage: build
+  tags:
+    - windows-android
+  needs: ["typecheck"]
+  script:
+    - |
+      $env:EXPO_PUBLIC_APP_ENV = $env:TARGET_ENV
+      @"
+      EXPO_PUBLIC_APP_ENV=$env:TARGET_ENV
+      EXPO_PUBLIC_SUPABASE_URL=$env:EXPO_PUBLIC_SUPABASE_URL
+      EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$env:EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=$env:EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID
+      EXPO_PUBLIC_UPDATE_MANIFEST_URL=$env:EXPO_PUBLIC_UPDATE_MANIFEST_URL
+      "@ | Set-Content -Path .env -NoNewline
+
+      npm ci
+      npx expo prebuild --platform android --clean
+
+      $propsPath = "android\gradle.properties"
+      $desiredJvmArgs = "org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=1024m"
+      if (Test-Path $propsPath) {
+        $content = Get-Content $propsPath -Raw
+        if ($content -match "(?m)^org\.gradle\.jvmargs=.*$") {
+          $content = [regex]::Replace($content, "(?m)^org\.gradle\.jvmargs=.*$", $desiredJvmArgs)
+        } else {
+          $content = $content.TrimEnd() + "`r`n$desiredJvmArgs`r`n"
+        }
+        Set-Content -Path $propsPath -Value $content -NoNewline
+      }
+
+      $gradlePath = "android\app\build.gradle"
+      if ((Test-Path $gradlePath) -and -not (Select-String -Path $gradlePath -Pattern "externalNativeBuild" -Quiet)) {
+        $gradle = Get-Content $gradlePath -Raw
+        $cmakeBlock = @"
+          externalNativeBuild {
+              cmake {
+                  version "3.31.6"
+              }
+          }
+      "@
+        $updated = [regex]::Replace($gradle, "(\bandroid\s*\{)", "`$1`r`n$cmakeBlock", 1)
+        Set-Content -Path $gradlePath -Value $updated -NoNewline
+      }
+
+      Push-Location android
+      try {
+        .\gradlew.bat assembleRelease --max-workers=2
+      } finally {
+        Pop-Location
+      }
+  artifacts:
+    paths:
+      - android/app/build/outputs/apk/release/*.apk
+    expire_in: 14 days
