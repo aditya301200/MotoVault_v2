@@ -18,7 +18,7 @@ import {
 } from '../utils/calculations';
 import { bulkInsertImportedLogs } from './logsService';
 
-export const LAST_BACKUP_STORAGE_KEY = '@motovault_last_backup_ist';
+export const LAST_BACKUP_STORAGE_KEY = '@motovault_v2_last_backup_ist';
 
 export async function pickAndParseSpreadsheet(): Promise<Record<string, any>[]> {
   const picked = await DocumentPicker.getDocumentAsync({
@@ -36,7 +36,7 @@ export async function pickAndParseSpreadsheet(): Promise<Record<string, any>[]> 
   }
 
   const asset = picked.assets[0];
-    const base64 = await new File(asset.uri).base64();
+  const base64 = await new File(asset.uri).base64();
 
   const workbook = XLSX.read(base64, { type: 'base64' });
   const firstSheet = workbook.SheetNames[0];

@@ -24,6 +24,7 @@ export function getMonthlyFpCapForMonth(ym?: string): number {
   }
   return MONTHLY_FP_CAP;
 }
+
 export const STATEMENT_DAY = 22; // Statement generates on 22nd of each month
 export const DUE_DAY = 11; // Bill payment due on 11th of next month
 export const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
@@ -379,7 +380,6 @@ export function processFuelLogs(rawFuelLogs: VehicleLogRow[]) {
     },
   };
 }
-
 export function computeHdfcFpStats(
   logsChronological: ProcessedFuelLog[],
   targetMonthISO?: string

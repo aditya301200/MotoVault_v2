@@ -29,7 +29,9 @@ export async function purgeExpiredRecycleBinLogs(
   if (!ALLOW_WRITES) return;
   const now = Date.now();
   const expiredIds = logs
-    .filter((l) => l.is_deleted && l.deleted_at && now - l.deleted_at > THREE_DAYS_MS)
+    .filter(
+      (l) => l.is_deleted && l.deleted_at && now - l.deleted_at > THREE_DAYS_MS
+    )
     .map((l) => l.id);
 
   if (expiredIds.length === 0) return;

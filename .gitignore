@@ -39,3 +39,9 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+.env*
+android/
+*.jks
+*.keystore
+.env.prod
+.env.test

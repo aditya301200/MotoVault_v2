@@ -1,20 +1,39 @@
+// App.tsx
+import './global.css';
+import React from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { BiometricGate } from './src/context/BiometricGate';
+import LoadingOverlay from './src/components/LoadingOverlay';
+import LoginScreen from './src/screens/LoginScreen';
+import DashboardScreen from './src/screens/DashboardScreen';
 
-export default function App() {
+function RootNavigator() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return <LoadingOverlay visible message="Restoring MotoVault session..." />;
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <BiometricGate>
+      <DashboardScreen />
+    </BiometricGate>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <AuthProvider>
+        <RootNavigator />
+      </AuthProvider>
+    </SafeAreaProvider>
+  );
+}

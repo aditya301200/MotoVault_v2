@@ -159,7 +159,8 @@ export async function settleAbhijitCycle(
   amount: number,
   mode: SettlementMode,
   dateRangeLabel: string,
-  activeBits: PartialPayment[]
+  activeBits: PartialPayment[],
+  paidDate?: string
 ): Promise<void> {
   assertCanWrite('Settle Jupiter cycle');
   if (!logIds.length) return;
@@ -167,7 +168,7 @@ export async function settleAbhijitCycle(
   const { data: cycle, error: cycleErr } = await supabase
     .from('settlement_cycles')
     .insert({
-      settled_date: formatDisplayDate(getTodayISTISO()),
+      settled_date: formatDisplayDate(paidDate || getTodayISTISO()),
       amount: +Number(amount).toFixed(2),
       mode,
       log_ids: logIds,
