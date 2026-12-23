@@ -54,14 +54,14 @@ export interface ProcessedFuelLog extends VehicleLogRow {
 }
 
 export interface VehicleDocs {
-  id?: string;
+  user_id?: string;
   apache_puc: string;
   apache_insurance: string;
   jupiter_puc: string;
   jupiter_insurance: string;
-  updated_by?: string | null;
   updated_at?: string;
 }
+
 
 export interface FpRedemption {
   id: string;

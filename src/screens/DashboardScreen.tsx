@@ -22,7 +22,7 @@ import {
 } from '../types/motovault';
 import {
   fetchAllLogs,
-  
+
   createLog,
   updateLog,
   softDeleteLog,
@@ -31,19 +31,25 @@ import {
   restoreAllLogs,
   permanentDeleteLog,
   permanentDeleteAllLogs,
-  
+
 } from '../services/logsService';
 import {
   processFuelLogs,
-  
+
   computeHdfcFpStats,
   computeFpWalletStats,
   computeTankRangeStats,
   computeAbhijitSettlementStats,
   isJupiterVehicle,
 } from '../utils/calculations';
-import { exportLogsToExcelFile } from '../services/excelService';
+import {
+  exportLogsToExcelFile,
+  pickAndParseSpreadsheet,
+  importFuelRowsWithDedupe,
+} from '../services/excelService';
 import { exportFullJsonBackup } from '../services/backupService';
+import { fetchSettingsSnapshot, saveVehicleDocs } from '../services/settingsService';
+import { syncDocumentExpiryReminders } from '../services/notificationService';
 
 import { ALLOW_WRITES, IS_PROD } from '../config/env';
 
@@ -94,7 +100,7 @@ const TEST_SEED_LOGS: VehicleLogRow[] = [
     station: 'Dwaraka Service Station (IndianOil)',
     payment_method: 'HDFC IndianOil Credit Card (5% Fuel Points)',
     fuel_points: 25,
-    
+
     is_deleted: false,
     deleted_at: null,
     notes: 'Sandbox Apache fill',
@@ -118,7 +124,7 @@ const TEST_SEED_LOGS: VehicleLogRow[] = [
     station: 'Dwaraka Service Station (IndianOil)',
     payment_method: 'HDFC IndianOil Credit Card (5% Fuel Points)',
     fuel_points: 17,
-    
+
     is_deleted: false,
     deleted_at: null,
     notes: 'Sandbox Jupiter fill',
@@ -176,7 +182,7 @@ export default function DashboardScreen() {
     title: '',
     message: '',
     confirmLabel: 'Confirm',
-    onConfirm: () => {},
+    onConfirm: () => { },
   });
 
   const userId = user?.id ?? '';
@@ -207,12 +213,18 @@ export default function DashboardScreen() {
       return;
     }
 
-    
-    const [logs] = await Promise.all([
-      fetchAllLogs()
+
+    const [logs, settings] = await Promise.all([
+      fetchAllLogs(),
+      fetchSettingsSnapshot(),
     ]);
 
-    setActiveLogs(logs);
+    setActiveLogs(logs.filter((l) => !l.is_deleted));
+    setDeletedLogs(logs.filter((l) => Boolean(l.is_deleted)));
+    setDocs(settings.docs);
+    setRedemptions(settings.redemptions);
+    setPartialPayments(settings.partialPayments);
+    setSettlementHistory(settings.settlementHistory);
   }, [userId]);
 
   useEffect(() => {
@@ -254,14 +266,14 @@ export default function DashboardScreen() {
   );
 
   const { logsChronological, logsNewestFirst, summary } = useMemo(
-  () => processFuelLogs(activeLogs),
-  [activeLogs]
-);
+    () => processFuelLogs(activeLogs),
+    [activeLogs]
+  );
   const logDateSet = useMemo(
     () =>
-  new Set<string>(
-    logsChronological.map((l) => l.isoDate).filter((d): d is string => Boolean(d))
-  ),
+      new Set<string>(
+        logsChronological.map((l) => l.isoDate).filter((d): d is string => Boolean(d))
+      ),
     [logsChronological]
   );
   const hdfcStats = useMemo(
@@ -309,7 +321,7 @@ export default function DashboardScreen() {
           const seeded: VehicleLogRow = {
             ...(payload as VehicleLogRow),
             id: `sandbox-${Date.now()}`,
-            
+
             is_deleted: false,
             deleted_at: null,
           };
@@ -321,11 +333,11 @@ export default function DashboardScreen() {
       if (existingId) {
         await updateLog(existingId, payload);
       } else {
-        await createLog(payload);
+        await createLog(payload, user?.email);
       }
       await loadAllData();
     },
-    [guardWrite, userId, loadAllData]
+    [guardWrite, loadAllData]
   );
 
   const requestSoftDelete = useCallback(
@@ -335,9 +347,8 @@ export default function DashboardScreen() {
         visible: true,
         variant: 'soft-delete',
         title: 'Move to Recycle Bin?',
-        message: `Remove ${log.displayDate} • ${
-          isJupiterVehicle(log.vehicle) ? 'Jupiter' : 'Apache'
-        } (₹${log.total_cost})? You can undo or restore within 72 hours.`,
+        message: `Remove ${log.displayDate} • ${isJupiterVehicle(log.vehicle) ? 'Jupiter' : 'Apache'
+          } (₹${log.total_cost})? You can undo or restore within 72 hours.`,
         confirmLabel: 'Move to Bin',
         onConfirm: async () => {
           setConfirmState((prev) => ({ ...prev, visible: false }));
@@ -424,18 +435,48 @@ export default function DashboardScreen() {
         setDocs((prev) => ({ ...prev, ...updated }));
         return;
       }
+      await saveVehicleDocs(updated, user?.email);
       await loadAllData();
     },
-    [guardWrite, userId, loadAllData]
+    [guardWrite, user?.email, loadAllData]
   );
 
   const handleImportExcel = useCallback(async () => {
-  if (!guardWrite()) return;
-  Alert.alert(
-    'Excel Import',
-    'Use the Excel import helper in src/services/excelService.ts or wire a picker here.'
-  );
-}, [guardWrite]);
+    if (!guardWrite()) return;
+
+    try {
+      const rows = await pickAndParseSpreadsheet();
+      if (!rows.length) return;
+
+      const existingFuelLogs = activeLogs.filter(
+        (l) => l.entry_type !== 'maintenance'
+      );
+
+      const { addedCount, skippedCount, insertedRows } =
+        await importFuelRowsWithDedupe(rows, existingFuelLogs, user?.email);
+
+      if (!IS_PROD) {
+        if (insertedRows.length > 0) {
+          setActiveLogs((prev) => {
+            const existingIds = new Set(prev.map((item) => item.id));
+            const uniqueNew = insertedRows.filter(
+              (item) => !existingIds.has(item.id)
+            );
+            return [...prev, ...uniqueNew];
+          });
+        }
+      } else if (addedCount > 0) {
+        await loadAllData();
+      }
+
+      Alert.alert(
+        'Excel Import Complete',
+        `Added ${addedCount} row(s), skipped ${skippedCount} duplicate(s).`
+      );
+    } catch (err: any) {
+      Alert.alert('Import Failed', err?.message || 'Could not import Excel file.');
+    }
+  }, [guardWrite, activeLogs, user?.email, loadAllData]);
 
   const handleExportExcel = useCallback(async () => {
     try {
@@ -469,10 +510,10 @@ export default function DashboardScreen() {
 
   const handleSyncReminders = useCallback(async () => {
     try {
-      const res = { scheduled: 0 };
+      const scheduled = await syncDocumentExpiryReminders(docs);
       Alert.alert(
         'Reminders Synced',
-        `Scheduled ${res.scheduled} expiry notification(s).`
+        `Scheduled ${scheduled} expiry notification(s).`
       );
     } catch (err: any) {
       Alert.alert('Reminder Error', err?.message || 'Could not sync reminders.');
@@ -495,10 +536,10 @@ export default function DashboardScreen() {
         ]);
         return;
       }
-      
+
       await loadAllData();
     },
-    [guardWrite, userId, loadAllData]
+    [guardWrite, loadAllData]
   );
 
   const handleUpdateRedemption = useCallback(
@@ -514,7 +555,7 @@ export default function DashboardScreen() {
         );
         return;
       }
-      
+
       await loadAllData();
     },
     [guardWrite, loadAllData]
@@ -527,7 +568,7 @@ export default function DashboardScreen() {
         setRedemptions((prev) => prev.filter((r) => r.id !== id));
         return;
       }
-      
+
       await loadAllData();
     },
     [guardWrite, loadAllData]
@@ -543,10 +584,10 @@ export default function DashboardScreen() {
         ]);
         return;
       }
-      
+
       await loadAllData();
     },
-    [guardWrite, userId, loadAllData]
+    [guardWrite, loadAllData]
   );
 
   const handleUpdatePartial = useCallback(
@@ -560,7 +601,7 @@ export default function DashboardScreen() {
         );
         return;
       }
-      
+
       await loadAllData();
     },
     [guardWrite, loadAllData]
@@ -573,7 +614,7 @@ export default function DashboardScreen() {
         setPartialPayments((prev) => prev.filter((p) => p.id !== id));
         return;
       }
-      
+
       await loadAllData();
     },
     [guardWrite, loadAllData]
@@ -594,15 +635,11 @@ export default function DashboardScreen() {
         const idSet = new Set(logIds);
         setActiveLogs((prev) =>
           prev.map((l) =>
-            idSet.has(l.id) ? { ...l, settled: true, settlement_id: cycleId } : l
+            idSet.has(l.id) ? { ...l, settled_cycle_id: cycleId } : l
           )
         );
         const bitIds = new Set(activeBits.map((b) => b.id));
-        setPartialPayments((prev) =>
-          prev.map((p) =>
-            bitIds.has(p.id) ? { ...p, settled: true, settlement_id: cycleId } : p
-          )
-        );
+        setPartialPayments((prev) => prev.filter((p) => !bitIds.has(p.id)));
         setSettlementHistory((prev) => [
           {
             id: cycleId,
@@ -612,17 +649,16 @@ export default function DashboardScreen() {
             log_count: logIds.length,
             date_range: dateRangeLabel,
             log_ids: logIds,
-            partial_ids: activeBits.map((b) => b.id),
             bits_included: activeBits,
           },
           ...prev,
         ]);
         return;
       }
-      
+
       await loadAllData();
     },
-    [guardWrite, userId, loadAllData]
+    [guardWrite, loadAllData]
   );
 
   const handleRevertCycle = useCallback(
@@ -632,13 +668,13 @@ export default function DashboardScreen() {
         const idSet = new Set(cycle.log_ids || []);
         setActiveLogs((prev) =>
           prev.map((l) =>
-            idSet.has(l.id) ? { ...l, settled: false, settlement_id: null } : l
+            idSet.has(l.id) ? { ...l, settled_cycle_id: null } : l
           )
         );
         setSettlementHistory((prev) => prev.filter((c) => c.id !== cycle.id));
         return;
       }
-      
+
       await loadAllData();
     },
     [guardWrite, loadAllData]
@@ -890,12 +926,12 @@ export default function DashboardScreen() {
         onResetSandbox={
           !IS_PROD
             ? () => {
-                setActiveLogs(TEST_SEED_LOGS);
-                setDeletedLogs([]);
-                setRedemptions([]);
-                setPartialPayments([]);
-                setSettlementHistory([]);
-              }
+              setActiveLogs(TEST_SEED_LOGS);
+              setDeletedLogs([]);
+              setRedemptions([]);
+              setPartialPayments([]);
+              setSettlementHistory([]);
+            }
             : undefined
         }
         onLogout={handleLogout}

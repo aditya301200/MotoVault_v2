@@ -20,7 +20,7 @@ function assertCanWrite(actionLabel: string): void {
 
 export async function fetchSettingsSnapshot() {
   const [docsRes, redemptionsRes, partialsRes, cyclesRes] = await Promise.all([
-    supabase.from('vehicle_docs').select('*').eq('id', 'default').maybeSingle(),
+    supabase.from('vehicle_docs').select('*').maybeSingle(),
     supabase.from('fp_redemptions').select('*').order('created_at', { ascending: false }),
     supabase
       .from('settlement_partial_payments')
@@ -60,12 +60,20 @@ export async function saveVehicleDocs(
   userEmail?: string | null
 ): Promise<void> {
   assertCanWrite('Update PUC & Insurance dates');
-  const { error } = await supabase.from('vehicle_docs').upsert({
-    id: 'default',
-    ...updated,
-    updated_by: userEmail ?? null,
-    updated_at: new Date().toISOString(),
-  });
+  const { data: authData } = await supabase.auth.getUser();
+  const userId = authData.user?.id;
+  if (!userId) throw new Error('Not signed in.');
+  const { error } = await supabase.from('vehicle_docs').upsert(
+    {
+      user_id: userId,
+      apache_puc: updated.apache_puc ?? null,
+      apache_insurance: updated.apache_insurance ?? null,
+      jupiter_puc: updated.jupiter_puc ?? null,
+      jupiter_insurance: updated.jupiter_insurance ?? null,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'user_id' }
+  );
   if (error) throw error;
 }
 

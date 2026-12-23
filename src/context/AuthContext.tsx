@@ -73,7 +73,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthLoading(true);
     setAuthError('');
     try {
-      await GoogleSignin.signOut().catch(() => {});
+      await GoogleSignin.signOut().catch(() => { });
       await supabase.auth.signOut();
       setSessionExpired(Boolean(expired));
     } catch (err: any) {
@@ -86,7 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const recordActivity = useCallback(() => {
     const now = Date.now();
     lastActiveRef.current = now;
-    AsyncStorage.setItem(LAST_ACTIVITY_KEY, String(now)).catch(() => {});
+    AsyncStorage.setItem(LAST_ACTIVITY_KEY, String(now)).catch(() => { });
   }, []);
 
   // 15-day no login/use auto-logout check across app restarts and foreground resume
@@ -99,7 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
       const lastMs = savedRaw ? Number(savedRaw) : lastActiveRef.current;
       if (lastMs && Date.now() - lastMs >= INACTIVITY_LOGOUT_MS) {
-        await AsyncStorage.removeItem(LAST_ACTIVITY_KEY).catch(() => {});
+        await AsyncStorage.removeItem(LAST_ACTIVITY_KEY).catch(() => { });
         logout(true);
       } else {
         recordActivity();
@@ -159,11 +159,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Verify RLS access right away so unauthorized accounts show a clear message
       const { error: probeError } = await supabase
         .from('vehicle_docs')
-        .select('id')
+        .select('user_id')
         .limit(1);
 
       if (probeError) {
-        await GoogleSignin.signOut().catch(() => {});
+        await GoogleSignin.signOut().catch(() => { });
         await supabase.auth.signOut();
         throw new Error(
           `Access denied for ${data.user?.email || 'this account'}: ${probeError.message}`
